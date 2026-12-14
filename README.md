@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/telaio-banner-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/telaio-banner-light.svg">
-    <img alt="telaio: Bare-metal WebUI and hybrid process supervisor for sfumato-ai/tela" src="docs/assets/telaio-banner-dark.svg" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/telaio-banner-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/telaio-banner-light.png">
+    <img alt="telaio: Bare-metal WebUI and hybrid process supervisor for sfumato-ai/tela" src="docs/assets/telaio-banner-dark.png" width="100%">
   </picture>
 </p>
 
