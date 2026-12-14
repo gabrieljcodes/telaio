@@ -12,7 +12,12 @@ TOKEN="${TELAIO_TOKEN:-}"
 MODELS_DIR="${TELA_MODELS:-}"
 DATA_DIR="${TELAIO_DATA_DIR:-}"
 TELAIO_BIN="${TELAIO_BIN:-}"
-TELAIO_URL="${TELAIO_URL:-https://github.com/gabrieljcodes/telaio/releases/latest/download/telaio-linux-amd64}"
+if [[ -z "${TELAIO_URL:-}" ]]; then
+  case "$(uname -m)" in
+    aarch64|arm64) TELAIO_URL="https://github.com/gabrieljcodes/telaio/releases/latest/download/telaio-linux-arm64" ;;
+    *)             TELAIO_URL="https://github.com/gabrieljcodes/telaio/releases/latest/download/telaio-linux-amd64" ;;
+  esac
+fi
 TELA_INSTALL_URL="${TELA_INSTALL_URL:-https://raw.githubusercontent.com/sfumato-ai/tela/main/install.sh}"
 DRY_RUN=0
 MOCK_MODE=0

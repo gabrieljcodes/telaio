@@ -29,18 +29,21 @@ Zero-Python, single-binary WebUI and hybrid process supervisor for <code>sfumato
 
 ## Quickstart
 
-### 1. Local Workstation (Linux &amp; Windows)
+### 1. Local Workstation (Prebuilt Binary — Linux &amp; Windows)
 
-Ensure [`tela`](https://github.com/sfumato-ai/tela) is in `PATH` (or `$HOME/.local/bin/tela` / `--tela-bin`) and weights live under `$TELA_MODELS` (`~/.tela/models` by default):
+Download the latest static binary from [**GitHub Releases**](https://github.com/gabrieljcodes/telaio/releases/latest) (verified with `SHA256SUMS` and SLSA build provenance), ensure [`tela`](https://github.com/sfumato-ai/tela) is in `PATH` (or `$HOME/.local/bin/tela` / `--tela-bin`), and run:
 
 ```bash
-# Linux
-./dist/telaio --listen 127.0.0.1:7860
+# Linux x86_64 (use telaio-linux-arm64 for ARM64 / DGX Spark)
+curl -fsSL https://github.com/gabrieljcodes/telaio/releases/latest/download/telaio-linux-amd64 -o telaio
+chmod +x telaio
+./telaio --listen 127.0.0.1:7860
 ```
 
 ```powershell
-# Windows
-.\dist\telaio.exe --listen 127.0.0.1:7860
+# Windows x86_64 (PowerShell)
+irm https://github.com/gabrieljcodes/telaio/releases/latest/download/telaio-windows-amd64.exe -OutFile telaio.exe
+.\telaio.exe --listen 127.0.0.1:7860
 ```
 
 Open `http://127.0.0.1:7860` in your browser.
@@ -50,21 +53,21 @@ Open `http://127.0.0.1:7860` in your browser.
 Inspect the full workbench, compiler live CLI preview, chunked uploader, SSE telemetry, A/B Split comparator, RefMod baker, and hardware capability matrix on any CPU machine:
 
 ```bash
-./dist/telaio --mock --listen 127.0.0.1:7860
+./telaio --mock --listen 127.0.0.1:7860
 ```
 
 Switch live between simulated hardware profiles (`colab-l4`, `rtx4060`, `rtx5090`, `unsupported-a100`) from the top-right **Settings** drawer or pass `--mock-profile`.
 
 ### 3. One-Command Cloud Launch (Google Colab L4 / RunPod / Vast.ai)
 
-`scripts/cloud-up.sh` performs zero-`sudo`, zero-`pip` bootstrap under `~/.local/bin`: validates GPU compute capability (`sm_86`/`89`/`120`/`121`) and CUDA `&ge; 12.8`, auto-binds persistent `/workspace` storage when writable, installs `tela` + `telaio` + `cloudflared`, generates a random bearer secret (`TELAIO_TOKEN`), binds `telaio` strictly to `127.0.0.1`, and opens a Cloudflare Quick Tunnel:
+`scripts/cloud-up.sh` performs zero-`sudo`, zero-`pip` bootstrap under `~/.local/bin`: validates GPU compute capability (`sm_86`/`89`/`120`/`121`) and CUDA `&ge; 12.8`, auto-binds persistent `/workspace` storage when writable, downloads `tela` + the latest `telaio` release binary + `cloudflared`, generates a random bearer secret (`TELAIO_TOKEN`), binds `telaio` strictly to `127.0.0.1`, and opens a Cloudflare Quick Tunnel:
 
 ```bash
-bash scripts/cloud-up.sh
+curl -fsSL https://raw.githubusercontent.com/gabrieljcodes/telaio/main/scripts/cloud-up.sh | bash
 ```
 
 ```bash
-# Optional preflight verification without launching daemons
+# Or from a local checkout (with optional preflight dry-run)
 bash scripts/cloud-up.sh --dry-run
 ```
 
@@ -196,11 +199,11 @@ Exact flags and environment variables parsed by `internal/config/config.go`:
 ---
 
 <details>
-<summary><b>Building from Source (Linux / Windows Cross-Compile)</b></summary>
+<summary><b>Building from Source &amp; Automated Releases (GitHub Actions)</b></summary>
 
 <br>
 
-Requirements: **Go `&ge; 1.26`**, **Node `&ge; 22`**, and **`pnpm`**.
+Requirements: **Go `&ge; 1.26`**, **Node `&ge; 22`**, and **`pnpm` v12**.
 
 ```bash
 make web-install   # Install frontend packages cleanly
@@ -208,9 +211,19 @@ make dev           # Start Go --mock backend (127.0.0.1:7860) + Vite HMR (127.0.
 make test          # Run Go static tests + TS typecheck + Vitest integration suite
 make test-race     # Run full Go race detector (`go test -race -count=1 ./...`)
 make build         # Build embedded web UI + Linux static binary (dist/telaio)
+make build-arm64   # Cross-compile Linux ARM64 binary (dist/telaio-linux-arm64)
 make build-windows # Cross-compile Windows static binary (dist/telaio.exe)
-make release       # Build Linux/Windows archives + SHA256SUMS under dist/release/
+make release       # Build Linux (amd64/arm64) + Windows binaries, archives & SHA256SUMS
 ```
+
+**Automated Releases (`.github/workflows/release.yml`):** Pushing any SemVer tag (`v*.*.*`) — or triggering **Actions &rarr; Release &rarr; Run workflow** manually — runs the full Go (`CGO_ENABLED=0` + `-race`) and Vitest verification gate, builds reproducible `-trimpath` static binaries (`linux/amd64`, `linux/arm64`, `windows/amd64`) + `.tar.gz`/`.zip` archives + `SHA256SUMS`, runs an isolated binary smoke test, attaches GitHub SLSA provenance attestations, and publishes the GitHub Release automatically:
+
+```bash
+git tag -s v0.1.0 -m "telaio v0.1.0"
+git push origin v0.1.0
+```
+
+Tags containing a hyphen (e.g. `v0.2.0-rc.1`) are automatically marked as pre-releases.
 
 </details>
 

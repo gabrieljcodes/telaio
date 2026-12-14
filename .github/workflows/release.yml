@@ -1,0 +1,261 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'SemVer release tag (e.g. v0.1.0 or v0.2.0-rc.1)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark release as pre-release (auto-enabled if tag contains "-")'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify Release Tag & Full Test Suite
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Resolve & Validate Release Metadata
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.tag }}"
+            MANUAL_PRE="${{ inputs.prerelease }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            MANUAL_PRE="false"
+          fi
+
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid SemVer tag '$TAG'. Expected vMAJOR.MINOR.PATCH (optional -prerelease)."
+            exit 1
+          fi
+
+          PRE="false"
+          if [[ "$MANUAL_PRE" == "true" || "$TAG" == *-* ]]; then
+            PRE="true"
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag=${TAG} prerelease=${PRE}"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Backend Vet, Static & Race Tests
+        run: |
+          go vet ./...
+          CGO_ENABLED=0 go test -count=1 ./...
+          go test -race -count=1 ./...
+          bash -n scripts/cloud-up.sh
+
+      - name: Frontend Install, Typecheck, Build & Tests
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web typecheck
+          pnpm --dir web build
+          pnpm --dir web test
+
+      - name: Upload Built Frontend
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-web-dist
+          path: web/dist
+          retention-days: 1
+
+  publish:
+    name: Build, Smoke Test, Attest & Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [verify]
+    env:
+      TAG: ${{ needs.verify.outputs.tag }}
+      PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download Built Frontend
+        uses: actions/download-artifact@v4
+        with:
+          name: release-web-dist
+          path: web/dist
+
+      - name: Build Reproducible Static Binaries
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release
+          LDFLAGS="-s -w -X main.version=${TAG}"
+
+          GOOS=linux   GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="${LDFLAGS}" -o dist/release/telaio-linux-amd64 ./cmd/telaio
+          GOOS=linux   GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="${LDFLAGS}" -o dist/release/telaio-linux-arm64 ./cmd/telaio
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="${LDFLAGS}" -o dist/release/telaio-windows-amd64.exe ./cmd/telaio
+
+          chmod +x dist/release/telaio-linux-amd64 dist/release/telaio-linux-arm64
+
+      - name: Isolated Release Binary Smoke Test
+        run: |
+          set -euo pipefail
+          SMOKE="/tmp/telaio-release-smoke"
+          rm -rf "$SMOKE"
+          mkdir -p "$SMOKE/data" "$SMOKE/models"
+          cp dist/release/telaio-linux-amd64 "$SMOKE/telaio"
+
+          cd "$SMOKE"
+          GOT_VER="$(./telaio --version)"
+          test "$GOT_VER" = "${TAG}" || { echo "Expected version ${TAG}, got ${GOT_VER}"; exit 1; }
+
+          ./telaio --mock --listen 127.0.0.1:17861 --data-dir "$SMOKE/data" --models-dir "$SMOKE/models" >"$SMOKE/server.log" 2>&1 &
+          PID=$!
+          trap 'kill -TERM "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true' EXIT
+
+          for _ in $(seq 1 50); do
+            curl -sf http://127.0.0.1:17861/api/v1/healthz >/dev/null && break
+            sleep 0.1
+          done
+
+          curl -sf http://127.0.0.1:17861/ | grep -qi "<!doctype html>"
+          curl -sf http://127.0.0.1:17861/api/v1/system/doctor | grep -q "\"telaio_version\":\"${TAG}\""
+          curl -sf -X POST http://127.0.0.1:17861/api/v1/jobs/preview \
+            -H 'Content-Type: application/json' \
+            -d '{"mode":"video","prompt":"release smoke"}' | grep -q '"cli_command":"tela render '
+
+      - name: Package Archives & Compute SHA256SUMS
+        run: |
+          set -euo pipefail
+          STAGE="/tmp/telaio-stage"
+          rm -rf "$STAGE"
+
+          # Linux amd64 tarball
+          mkdir -p "$STAGE/linux-amd64"
+          cp dist/release/telaio-linux-amd64 "$STAGE/linux-amd64/telaio"
+          tar -czf "dist/release/telaio-${TAG}-linux-amd64.tar.gz" \
+            -C "$STAGE/linux-amd64" telaio \
+            -C "$PWD" scripts/cloud-up.sh README.md LICENSE
+
+          # Linux arm64 tarball (DGX Spark / ARM64 servers)
+          mkdir -p "$STAGE/linux-arm64"
+          cp dist/release/telaio-linux-arm64 "$STAGE/linux-arm64/telaio"
+          tar -czf "dist/release/telaio-${TAG}-linux-arm64.tar.gz" \
+            -C "$STAGE/linux-arm64" telaio \
+            -C "$PWD" scripts/cloud-up.sh README.md LICENSE
+
+          # Windows amd64 zip
+          mkdir -p "$STAGE/windows-amd64"
+          cp dist/release/telaio-windows-amd64.exe "$STAGE/windows-amd64/telaio.exe"
+          go run ./scripts/zip_archive.go "dist/release/telaio-${TAG}-windows-amd64.zip" \
+            "$STAGE/windows-amd64/telaio.exe" README.md LICENSE
+
+          cd dist/release
+          sha256sum \
+            telaio-linux-amd64 \
+            telaio-linux-arm64 \
+            telaio-windows-amd64.exe \
+            "telaio-${TAG}-linux-amd64.tar.gz" \
+            "telaio-${TAG}-linux-arm64.tar.gz" \
+            "telaio-${TAG}-windows-amd64.zip" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Generate SLSA Build Provenance Attestations
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/release/telaio-linux-amd64
+            dist/release/telaio-linux-arm64
+            dist/release/telaio-windows-amd64.exe
+            dist/release/telaio-${{ needs.verify.outputs.tag }}-linux-amd64.tar.gz
+            dist/release/telaio-${{ needs.verify.outputs.tag }}-linux-arm64.tar.gz
+            dist/release/telaio-${{ needs.verify.outputs.tag }}-windows-amd64.zip
+
+      - name: Publish GitHub Release
+        run: |
+          set -euo pipefail
+          NOTES_FILE="/tmp/release-notes.md"
+          cat > "$NOTES_FILE" <<EOF
+          ### Direct Downloads (\`CGO_ENABLED=0\` Single Binary)
+
+          \`\`\`bash
+          # Linux x86_64
+          curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/telaio-linux-amd64 -o telaio && chmod +x telaio
+
+          # Linux ARM64 (DGX Spark / ARM64)
+          curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/telaio-linux-arm64 -o telaio && chmod +x telaio
+          \`\`\`
+
+          \`\`\`powershell
+          # Windows x86_64 (PowerShell)
+          irm https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/telaio-windows-amd64.exe -OutFile telaio.exe
+          \`\`\`
+
+          Verify checksums with \`sha256sum -c SHA256SUMS --ignore-missing\`.
+          EOF
+
+          ASSETS=(
+            "dist/release/telaio-linux-amd64"
+            "dist/release/telaio-linux-arm64"
+            "dist/release/telaio-windows-amd64.exe"
+            "dist/release/telaio-${TAG}-linux-amd64.tar.gz"
+            "dist/release/telaio-${TAG}-linux-arm64.tar.gz"
+            "dist/release/telaio-${TAG}-windows-amd64.zip"
+            "dist/release/SHA256SUMS"
+          )
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; uploading/replacing assets..."
+            gh release upload "${TAG}" "${ASSETS[@]}" --clobber
+          else
+            FLAGS=(--title "telaio ${TAG}" --target "${GITHUB_SHA}" --generate-notes --notes-file "$NOTES_FILE")
+            if [[ "${PRERELEASE}" == "true" ]]; then
+              FLAGS+=(--prerelease)
+            else
+              FLAGS+=(--latest)
+            fi
+            gh release create "${TAG}" "${ASSETS[@]}" "${FLAGS[@]}"
+          fi

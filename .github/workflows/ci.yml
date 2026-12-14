@@ -1,0 +1,140 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-tests:
+    name: Go Tests (Static & Race)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet & Static Tests
+        run: |
+          go vet ./...
+          CGO_ENABLED=0 go test -count=1 ./...
+
+      - name: Race Detector Tests
+        run: go test -race -count=1 ./...
+
+      - name: Validate Shell Scripts
+        run: bash -n scripts/cloud-up.sh
+
+  web-and-integration:
+    name: Frontend Typecheck, Build & Integration Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go (for live mock integration server)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install Frontend Dependencies
+        run: pnpm --dir web install --frozen-lockfile
+
+      - name: Typecheck, Build & Vitest Integration Suite
+        run: |
+          pnpm --dir web typecheck
+          pnpm --dir web build
+          pnpm --dir web test
+
+      - name: Upload Built Frontend
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 1
+
+  cross-build-smoke:
+    name: Cross-Compile & Isolated Binary Smoke Test
+    runs-on: ubuntu-latest
+    needs: [go-tests, web-and-integration]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download Built Frontend
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Build Static Binaries (linux/amd64, linux/arm64, windows/amd64)
+        run: |
+          mkdir -p dist
+          VER="ci-${GITHUB_SHA::7}"
+          LDFLAGS="-s -w -X main.version=${VER}"
+          GOOS=linux   GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="${LDFLAGS}" -o dist/telaio-linux-amd64 ./cmd/telaio
+          GOOS=linux   GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="${LDFLAGS}" -o dist/telaio-linux-arm64 ./cmd/telaio
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="${LDFLAGS}" -o dist/telaio-windows-amd64.exe ./cmd/telaio
+          ls -lh dist/
+
+      - name: Isolated Binary Smoke Test (--mock)
+        run: |
+          set -euo pipefail
+          SMOKE="/tmp/telaio-ci-smoke"
+          rm -rf "$SMOKE"
+          mkdir -p "$SMOKE/data" "$SMOKE/models"
+          cp dist/telaio-linux-amd64 "$SMOKE/telaio"
+          chmod +x "$SMOKE/telaio"
+
+          cd "$SMOKE"
+          test "$(./telaio --version)" = "ci-${GITHUB_SHA::7}"
+          ./telaio --mock --listen 127.0.0.1:17860 --data-dir "$SMOKE/data" --models-dir "$SMOKE/models" >"$SMOKE/server.log" 2>&1 &
+          PID=$!
+          trap 'kill -TERM "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true' EXIT
+
+          for _ in $(seq 1 50); do
+            curl -sf http://127.0.0.1:17860/api/v1/healthz >/dev/null && break
+            sleep 0.1
+          done
+
+          curl -sf http://127.0.0.1:17860/ | grep -qi "<!doctype html>"
+          curl -sf http://127.0.0.1:17860/api/v1/system/doctor | grep -q "\"telaio_version\":\"ci-${GITHUB_SHA::7}\""
+          curl -sf -X POST http://127.0.0.1:17860/api/v1/jobs/preview \
+            -H 'Content-Type: application/json' \
+            -d '{"mode":"video","prompt":"ci smoke"}' | grep -q '"cli_command":"tela render '
+
+      - name: Validate cloud-up.sh Dry-Run
+        run: TELAIO_BIN="$PWD/dist/telaio-linux-amd64" bash scripts/cloud-up.sh --dry-run --mock
