@@ -1,0 +1,22 @@
+# Reference repos & local assets
+/tela/
+/Tela-H3-Studio/
+/tela-banner-dark.png
+/reference.jpeg
+
+# Build outputs
+/dist/
+/bin/
+
+# Runtime data & SQLite
+/data/
+/.telaio/
+*.db
+*.db-wal
+*.db-shm
+*.part
+
+# Frontend build & deps
+/web/node_modules/
+/web/dist/*
+!/web/dist/keep.txt
