@@ -1,0 +1,233 @@
+@import "@fontsource/inter/latin-400.css";
+@import "@fontsource/inter/latin-500.css";
+@import "@fontsource/inter/latin-600.css";
+@import "@fontsource/jetbrains-mono/latin-400.css";
+@import "@fontsource/jetbrains-mono/latin-500.css";
+@import "@fontsource/jetbrains-mono/latin-600.css";
+@import "@fontsource/jetbrains-mono/latin-700.css";
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --tela-bg: #09090B;
+  --tela-stage: #050507;
+  --tela-panel: #0F0F12;
+  --tela-surface: #16161A;
+  --tela-hover: #1E1E24;
+  --tela-border: #222228;
+  --tela-border-focus: #45454F;
+  --tela-border-active: #F4F4F5;
+  --tela-text: #F2F2F2;
+  --tela-muted: #8A8A93;
+  --tela-meta: #55555E;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--tela-bg);
+  color: var(--tela-text);
+  font-family: var(--font-sans);
+}
+
+::selection {
+  background-color: #F2F2F2;
+  color: #09090B;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle dot-grid stage viewport matching sfumato / tela */
+.stage-dot-grid {
+  background-color: #050507;
+  background-image: radial-gradient(#1D1D25 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+/* Accessible high-contrast scrollbars following modern-web-guidance */
+.panel-scroller {
+  --scrollbar-thumb: #5A5A66;
+  --scrollbar-track: #0F0F12;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .panel-scroller {
+    scrollbar-width: auto;
+  }
+  .panel-scroller::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  .panel-scroller::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+  }
+  .panel-scroller::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Crisp bare-metal form inputs */
+.tela-input,
+.tela-select {
+  background-color: #16161A;
+  border: 1px solid #222228;
+  border-radius: 3px;
+  color: #F2F2F2;
+  outline: none;
+}
+
+.tela-input:focus,
+.tela-select:focus {
+  border-color: #45454F;
+}
+
+.tela-input:disabled,
+.tela-select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+textarea.tela-textarea {
+  background-color: #16161A;
+  border: 1px solid #222228;
+  border-radius: 3px;
+  color: #F2F2F2;
+  outline: none;
+  resize: vertical;
+}
+
+textarea.tela-textarea:focus {
+  border-color: #45454F;
+}
+
+/* Native <details>/<summary> disclosure rows in Inspector */
+details.inspector-disclosure > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+details.inspector-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.inspector-disclosure > summary .disclosure-chevron {
+  display: inline-block;
+  transition: transform 120ms ease;
+}
+
+details.inspector-disclosure[open] > summary .disclosure-chevron {
+  transform: rotate(90deg);
+}
+
+/* Native <dialog> modal drawer backdrop */
+dialog.tela-dialog {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #F2F2F2;
+  max-width: none;
+  max-height: none;
+}
+
+dialog.tela-dialog::backdrop {
+  background-color: rgba(5, 5, 7, 0.72);
+  backdrop-filter: blur(2px);
+}
+
+/* Native accessible WAI-ARIA tablist indicator (WCAG 1.4.1 / Forced Colors safe) */
+button.tela-tab {
+  position: relative;
+}
+
+button.tela-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 2px solid #F2F2F2;
+}
+
+/* Native range slider styling following modern-web-guidance (separate vendor blocks) */
+input[type="range"].tela-range {
+  --slider-track-size: 3px;
+  --slider-thumb-size: 11px;
+  --slider-track-color: #272730;
+  --slider-fill-color: #F2F2F2;
+  --slider-thumb-color: #F2F2F2;
+  --attr-min: 0;
+  --attr-max: 100;
+  --control-value: 0;
+  --slider-progress: calc(
+    (var(--control-value) - var(--attr-min)) /
+    max(0.0001, (var(--attr-max) - var(--attr-min))) * 100%
+  );
+  appearance: none;
+  inline-size: 100%;
+  block-size: 22px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].tela-range:focus-visible {
+  outline: 2px solid #F2F2F2;
+  outline-offset: 2px;
+}
+
+input[type="range"].tela-range::-webkit-slider-runnable-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: 1px;
+  background: linear-gradient(
+    to right,
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-color) var(--slider-progress)
+  );
+}
+
+input[type="range"].tela-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+  border: 1px solid #09090B;
+  border-radius: 2px;
+  background: var(--slider-thumb-color);
+}
+
+input[type="range"].tela-range::-moz-range-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: 1px;
+  background: var(--slider-track-color);
+}
+
+input[type="range"].tela-range::-moz-range-progress {
+  block-size: var(--slider-track-size);
+  border-radius: 1px;
+  background: var(--slider-fill-color);
+}
+
+input[type="range"].tela-range::-moz-range-thumb {
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  border: 1px solid #09090B;
+  border-radius: 2px;
+  background: var(--slider-thumb-color);
+}
