@@ -359,17 +359,31 @@ describe('telaio workbench integration against live mock server', () => {
       expect(screen.getByText('REFERENCES (1)')).toBeInTheDocument();
     });
 
-    // 6. Queue Drawer: enqueue two rapid jobs and cancel via QUEUE drawer.
-    fireEvent.click(screen.getByRole('button', { name: 'RENDER IMAGE' }));
-    await new Promise((r) => setTimeout(r, 10));
-    fireEvent.click(screen.getByRole('button', { name: 'RENDER IMAGE' }));
+    // 6. Queue Drawer: enqueue a small batch of jobs, filter to queued, and cancel one deterministically.
+    const specForQueue = useWorkbenchStore.getState().request;
+    await Promise.all(
+      [0, 1, 2, 3, 4].map(() =>
+        fetch(`${openURL}/api/v1/jobs`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(specForQueue),
+        }),
+      ),
+    );
+    await useWorkbenchStore.getState().refreshJobs();
     fireEvent.click(screen.getByRole('button', { name: /QUEUE \(/i }));
     expect(screen.getByText('QUEUE & HISTORY')).toBeInTheDocument();
-    const cancelButtons = await screen.findAllByRole('button', { name: 'CANCEL' });
+    const statusFilter = screen.getByLabelText('Status Filter');
+    fireEvent.change(statusFilter, { target: { value: 'queued' } });
+    const cancelButtons = await screen.findAllByRole('button', { name: 'CANCEL' }, { timeout: 4000 });
     fireEvent.click(cancelButtons[0]);
-    await waitFor(() => {
-      expect(screen.getAllByText(/image · cancelled/i).length).toBeGreaterThanOrEqual(1);
-    });
+    fireEvent.change(statusFilter, { target: { value: 'cancelled' } });
+    await waitFor(
+      () => {
+        expect(screen.getAllByText(/image · cancelled/i).length).toBeGreaterThanOrEqual(1);
+      },
+      { timeout: 5000 },
+    );
     fireEvent.click(screen.getByRole('button', { name: 'CLOSE ×' }));
 
     // 7. Models Drawer: simulate HF catalog download and verify item flips from GET -> READY.

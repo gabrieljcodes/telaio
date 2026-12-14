@@ -413,7 +413,7 @@ func (jm *JobManager) processItem(item queuedItem) {
 		}
 	}
 	_ = jm.store.CompleteJob(context.Background(), item.jobID, outMediaID, metricsRaw)
-	if job, gerr := jm.store.GetJob(context.Background(), item.jobID); gerr == nil && jm.hub != nil {
+	if job, gerr := jm.store.GetJob(context.Background(), item.jobID); gerr == nil && job.Status == "completed" && jm.hub != nil {
 		jm.hub.Publish("job.completed", job)
 	}
 }

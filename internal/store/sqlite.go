@@ -403,7 +403,7 @@ func (s *Store) ListJobs(ctx context.Context, f JobFilter) ([]Job, error) {
 	if len(clauses) > 0 {
 		q += " WHERE " + strings.Join(clauses, " AND ")
 	}
-	q += " ORDER BY created_at DESC LIMIT ? OFFSET ?"
+	q += " ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?"
 	args = append(args, f.Limit, f.Offset)
 
 	rows, err := s.db.QueryContext(ctx, q, args...)
@@ -427,7 +427,7 @@ func (s *Store) UpdateJobProgress(ctx context.Context, id string, status, stage 
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE jobs
 		SET status = ?, stage = ?, progress = ?, started_at = COALESCE(started_at, ?)
-		WHERE id = ?
+		WHERE id = ? AND status IN ('queued', 'running')
 	`, status, stage, progress, now, id)
 	return err
 }
@@ -442,7 +442,7 @@ func (s *Store) CompleteJob(ctx context.Context, id string, outputMediaID *strin
 		SET status = 'completed', stage = 'completed', progress = 100,
 		    output_media_id = ?, metrics_json = ?, error_msg = '',
 		    completed_at = ?
-		WHERE id = ?
+		WHERE id = ? AND status IN ('queued', 'running')
 	`, outputMediaID, metricsJSON, now, id)
 	return err
 }
@@ -452,7 +452,7 @@ func (s *Store) FailJob(ctx context.Context, id, errMsg string) error {
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE jobs
 		SET status = 'failed', stage = 'failed', error_msg = ?, completed_at = ?
-		WHERE id = ?
+		WHERE id = ? AND status IN ('queued', 'running')
 	`, errMsg, now, id)
 	return err
 }
